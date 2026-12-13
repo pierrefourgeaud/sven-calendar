@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+
+  // The Worker's name. Your address will be https://sven.<your-subdomain>.workers.dev
+  "name": "sven",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-20",
+
+  // Uncomment and fill in only if `npx wrangler whoami` lists more than one account.
+  // "account_id": "<your account id>",
+
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+
+  // Where the calendar is stored. Put the id printed by
+  //   npx wrangler kv namespace create sven-data
+  // here (README step 4).
+  "kv_namespaces": [
+    { "binding": "SVEN", "id": "PASTE_KV_NAMESPACE_ID_HERE" }
+  ],
+
+  "vars": {
+    // Everyone who may open the calendar, comma-separated. Must match your Access policy (README step 9).
+    "ALLOWED_EMAILS": "pierre@example.com, sylwia@example.com",
+    // Who may change it.
+    "EDITOR_EMAILS": "pierre@example.com"
+
+    // Only needed if README troubleshooting tells you to:
+    // , "TEAM_DOMAIN": "<your-team>.cloudflareaccess.com"
+    // , "ACCESS_AUD": "<Application Audience (AUD) tag>"
+  }
+}

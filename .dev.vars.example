@@ -1,0 +1,9 @@
+# Used only by `npm run dev` on your own machine. Never uploaded.
+# Copy this file to .dev.vars, then change the addresses.
+
+# Who you pretend to be when testing locally. Switch to Sylwia's address to see her view-only page.
+DEV_EMAIL=pierre@example.com
+
+# Local copies of the lists in wrangler.jsonc (they override them during `npm run dev`).
+ALLOWED_EMAILS=pierre@example.com, sylwia@example.com
+EDITOR_EMAILS=pierre@example.com
