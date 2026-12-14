@@ -7,7 +7,7 @@
   "compatibility_date": "2026-11-20",
 
   // Uncomment and fill in only if `npx wrangler whoami` lists more than one account.
-  // "account_id": "<your account id>",
+  "account_id": "528378deed85b05112f2b715537d8442",
 
   "workers_dev": true,
   "preview_urls": false,
@@ -17,17 +17,16 @@
   //   npx wrangler kv namespace create sven-data
   // here (README step 4).
   "kv_namespaces": [
-    { "binding": "SVEN", "id": "PASTE_KV_NAMESPACE_ID_HERE" }
+    { "binding": "SVEN", "id": "19d31a4394dd4f51a4f83ce83555b8e9" }
   ],
 
   "vars": {
     // Everyone who may open the calendar, comma-separated. Must match your Access policy (README step 9).
-    "ALLOWED_EMAILS": "pierre@example.com, sylwia@example.com",
+    "ALLOWED_EMAILS": "contact@pierrefourgeaud.com, slw.bodzon@gmail.com, veronika.tikhonchuk@gmail.com, pilette.perso@gmail.com",
     // Who may change it.
-    "EDITOR_EMAILS": "pierre@example.com"
+    "EDITOR_EMAILS": "contact@pierrefourgeaud.com",
 
-    // Only needed if README troubleshooting tells you to:
-    // , "TEAM_DOMAIN": "<your-team>.cloudflareaccess.com"
+    "TEAM_DOMAIN": "raspy-boat-f70c.cloudflareaccess.com"
     // , "ACCESS_AUD": "<Application Audience (AUD) tag>"
   }
 }

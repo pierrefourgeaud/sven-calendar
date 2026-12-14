@@ -178,6 +178,9 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: 36px; line-h
 .banner { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; background: var(--ink); color: var(--bg); padding: 8px 8px 8px 16px; border-radius: 10px; z-index: 60; font-size: 14px; max-width: calc(100% - 32px); }
 .banner .btn { padding: 7px 12px; }
 .foot { margin-top: 28px; color: var(--muted); font-size: 12.5px; }
+.top-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+a.btn { display: inline-block; text-decoration: none; }
+a.btn:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 </style>
 </head>
 <body>
@@ -411,13 +414,21 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: 36px; line-h
     document.body.append(t);
     setTimeout(() => t.remove(), 4000);
   }
-  function showStatus(title, message, actionLabel, onAction) {
+  function signOutLink() {
+    const a = el('a', 'btn', 'Sign out');
+    a.href = '/signout';
+    return a;
+  }
+  function showStatus(title, message, actionLabel, onAction, withSignOut) {
     const app = document.getElementById('app');
     app.textContent = '';
     const box = el('main', 'status');
     box.append(el('h1', null, title));
     if (message) box.append(el('p', null, message));
-    if (actionLabel) box.append(button(actionLabel, 'btn primary', onAction));
+    const row = el('div', 'top-actions');
+    if (actionLabel) row.append(button(actionLabel, 'btn primary', onAction));
+    if (withSignOut) row.append(signOutLink());
+    if (row.childNodes.length) box.append(row);
     app.append(box);
   }
   function signedOut() {
@@ -506,11 +517,14 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: 36px; line-h
     const st = saving ? 'Saving…' : (stamp(state.updatedAt) ? 'Updated ' + stamp(state.updatedAt) : '');
     if (st) tl.append(el('div', 'updated', st));
     top.append(tl);
+    const acts = el('div', 'top-actions');
     if (canEdit && state.undo) {
       const u = button('Undo last change', 'btn', undo);
       u.disabled = saving;
-      top.append(u);
+      acts.append(u);
     }
+    acts.append(signOutLink());
+    top.append(acts);
     wrap.append(top);
 
     const { cur, next } = status(list);
@@ -846,8 +860,8 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: 36px; line-h
       return;
     }
     if (r.kind === 'signin') return showStatus('Sven', 'You’re signed out.', 'Sign in', () => location.reload());
-    if (r.data && r.data.message) return showStatus('Sven', r.data.message);
-    showStatus('Sven', 'Couldn’t load the calendar. Check your connection and try again.', 'Try again', boot);
+    if (r.data && r.data.message) return showStatus('Sven', r.data.message, null, null, true);
+    showStatus('Sven', 'Couldn’t load the calendar. Check your connection and try again.', 'Try again', boot, true);
   }
   boot();
 })();

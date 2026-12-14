@@ -21,6 +21,8 @@ export default {
     const isApi = url.pathname.startsWith('/api/');
 
     if (url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
+    // Reachable without an identity check, so anyone signed in (even with the wrong address) can sign out.
+    if (url.pathname === '/signout') return signoutPage(request, env);
 
     const who = await identify(request, env, ctx, url);
     if (!who.ok) return refuse(who, isApi);
@@ -66,18 +68,20 @@ async function identify(request, env, ctx, url) {
     }
   }
 
-  // 2. Fallback: verify the Access JWT ourselves (only if TEAM_DOMAIN and ACCESS_AUD are set).
-  if (!email && env.TEAM_DOMAIN && env.ACCESS_AUD) {
-    const token = request.headers.get('Cf-Access-Jwt-Assertion');
-    if (token) email = await verifyAccessJwt(token, env);
-  }
+  // 2. Verify the token Access attaches to every request it lets through (needs TEAM_DOMAIN).
+  const token = request.headers.get('Cf-Access-Jwt-Assertion');
+  if (!email && token && env.TEAM_DOMAIN) email = await verifyAccessJwt(token, env);
 
   // 3. Local development only (`wrangler dev` reads DEV_EMAIL from .dev.vars, which is never deployed).
   if (!email && env.DEV_EMAIL && (url.hostname === 'localhost' || url.hostname === '127.0.0.1')) {
     email = env.DEV_EMAIL;
   }
 
-  if (!email) return { ok: false, status: 401, reason: 'no_identity' };
+  if (!email) {
+    // Say which case this is, so the fix is obvious from the page itself.
+    if (!token) return { ok: false, status: 401, reason: 'no_identity' };
+    return { ok: false, status: 401, reason: env.TEAM_DOMAIN ? 'token_rejected' : 'needs_team_domain', team: teamFromToken(token) };
+  }
   email = email.trim().toLowerCase();
   if (!allowed.includes(email)) return { ok: false, status: 403, reason: 'not_allowed', email };
   return { ok: true, email };
@@ -104,8 +108,10 @@ async function verifyAccessJwt(token, env) {
 
     const issuer = 'https://' + String(env.TEAM_DOMAIN).replace(/^https?:\/\//, '').replace(/\/+$/, '');
     if (payload.iss !== issuer) return null;
-    const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!aud.includes(env.ACCESS_AUD)) return null;
+    if (env.ACCESS_AUD) {
+      const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+      if (!aud.includes(env.ACCESS_AUD)) return null;
+    }
     const now = Math.floor(Date.now() / 1000);
     if (typeof payload.exp !== 'number' || payload.exp <= now) return null;
     if (typeof payload.nbf === 'number' && payload.nbf > now + 60) return null;
@@ -131,6 +137,16 @@ async function verifyAccessJwt(token, env) {
     return valid ? payload.email : null;
   } catch (e) {
     console.log('JWT verification failed', String(e));
+    return null;
+  }
+}
+
+// Read (without trusting) which Access team issued a token, only to tell you what to put in TEAM_DOMAIN.
+function teamFromToken(token) {
+  try {
+    const iss = String(JSON.parse(b64urlText(token.split('.')[1])).iss || '').replace(/^https:\/\//, '');
+    return /^[a-z0-9-]+\.cloudflareaccess\.com$/i.test(iss) ? iss : null;
+  } catch (e) {
     return null;
   }
 }
@@ -258,18 +274,60 @@ function json(data, status = 200) {
 }
 
 function refuse(who, isApi) {
+  const team = who.team || '<your-team>.cloudflareaccess.com';
   const messages = {
-    not_configured: 'The calendar is not set up yet: ALLOWED_EMAILS and EDITOR_EMAILS in wrangler.jsonc still need your real addresses. Edit them and deploy again.',
-    no_identity: 'This calendar only opens through Cloudflare Access. If you just switched Access on, wait a minute and reload.',
-    not_allowed: 'You are signed in as ' + (who.email || 'someone') + ', which is not on this calendar’s list.'
+    not_configured: ['The calendar is not set up yet: ALLOWED_EMAILS and EDITOR_EMAILS in wrangler.jsonc still need your real addresses. Edit them and run npm run deploy.'],
+    no_identity: ['Cloudflare Access is not in front of this address yet, so no sign-in happened. In the Cloudflare dashboard open Workers & Pages → sven → Access, choose “Protect this Worker behind Access”, pick “All traffic” and your policy, then reload this page.'],
+    needs_team_domain: [
+      'You are signed in through Cloudflare Access. The Worker needs one more setting to read who you are. In wrangler.jsonc, add this line inside "vars", then run npm run deploy:',
+      '"TEAM_DOMAIN": "' + team + '",'
+    ],
+    token_rejected: [
+      'Your Cloudflare Access sign-in could not be verified. Check that TEAM_DOMAIN in wrangler.jsonc is exactly the line below (and that ACCESS_AUD, if you set it, matches the application’s AUD tag), then run npm run deploy:',
+      '"TEAM_DOMAIN": "' + team + '",'
+    ],
+    not_allowed: ['You are signed in as ' + (who.email || 'someone') + ', which is not on this calendar’s list.']
   };
-  const message = messages[who.reason] || 'Access refused.';
-  if (isApi) return json({ error: who.reason, message }, who.status);
-  const html = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sven</title>' +
+  const [message, code] = messages[who.reason] || ['Access refused.'];
+  if (isApi) return json({ error: who.reason, message: code ? message + ' ' + code : message }, who.status);
+  // Offer sign-out whenever Access has signed someone in.
+  const signedIn = ['not_allowed', 'needs_team_domain', 'token_rejected'].includes(who.reason);
+  const body = '<p>' + escapeHtml(message) + '</p>' + (code ? '<pre>' + escapeHtml(code) + '</pre>' : '') +
+    (signedIn ? '<p><a class="btn" href="/signout">Sign out</a></p>' : '');
+  return new Response(simplePage(body), { status: who.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
+}
+
+// Ends both Access sessions: the calendar's own cookie, then the shared one on your team domain.
+// Otherwise Access could let you straight back in without a new code.
+function signoutPage(request, env) {
+  const configured = String(env.TEAM_DOMAIN || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
+  const fromToken = teamFromToken(request.headers.get('Cf-Access-Jwt-Assertion') || '');
+  const team = /^[a-z0-9-]+\.cloudflareaccess\.com$/i.test(configured) ? configured : fromToken;
+  // After the team sign-out, Access sends you back here, which shows the sign-in screen.
+  const back = new URL(request.url).origin;
+  const finalUrl = team ? 'https://' + team + '/cdn-cgi/access/logout?returnTo=' + back : '/cdn-cgi/access/logout';
+  const body = '<p>Signing you out…</p>' +
+    '<noscript><p><a class="btn" href="/cdn-cgi/access/logout">Finish signing out</a></p></noscript>' +
+    '<script>(function(){var done=function(){location.replace(' + JSON.stringify(finalUrl) + ');};' +
+    'fetch("/cdn-cgi/access/logout",{credentials:"same-origin",redirect:"manual",cache:"no-store"}).then(done,done);' +
+    'setTimeout(done,3000);})();</script>';
+  return new Response(simplePage(body), {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+      ...SECURITY_HEADERS
+    }
+  });
+}
+
+function simplePage(inner) {
+  return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sven</title>' +
     '<style>body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#F3F5F8;color:#18202B;display:grid;place-items:center;min-height:100vh;padding:24px;box-sizing:border-box}' +
-    'main{max-width:440px}h1{font-size:22px;margin:0 0 8px}@media (prefers-color-scheme:dark){body{background:#101318;color:#E6EBF1}}</style></head>' +
-    '<body><main><h1>Sven’s calendar</h1><p>' + escapeHtml(message) + '</p></main></body></html>';
-  return new Response(html, { status: who.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS } });
+    'main{max-width:520px}h1{font-size:22px;margin:0 0 8px}pre{font:14px/1.4 ui-monospace,Menlo,monospace;background:rgba(127,127,127,.15);padding:10px 12px;border-radius:8px;white-space:pre-wrap;word-break:break-all;user-select:all}' +
+    '.btn{display:inline-block;font:500 14px/1 system-ui,sans-serif;padding:9px 14px;border-radius:8px;border:1px solid rgba(127,127,127,.4);color:inherit;text-decoration:none}' +
+    '@media (prefers-color-scheme:dark){body{background:#101318;color:#E6EBF1}}</style></head>' +
+    '<body><main><h1>Sven’s calendar</h1>' + inner + '</main></body></html>';
 }
 
 function escapeHtml(s) {
